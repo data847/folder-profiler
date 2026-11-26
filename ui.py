@@ -69,7 +69,7 @@ table.qt{border-collapse:collapse}table.qt td,table.qt th{border:1px solid #8884
 <label style="display:block;margin-top:8px"><input type="checkbox" id="dlcloud"> Step 2: download online-only files (OneDrive / Google Drive / Dropbox) and check them <span class="mut">(by default they are not downloaded and are listed in the Not Checked sheet; ticking this can download a lot of data)</span></label>
 <label style="display:block;margin-top:8px"><input type="checkbox" id="anonn"> Anonymise file and folder names in the result <span class="mut">(optional; applies to Step 1 and Step 2. Only the result is renamed, never your files. The same name gets the same code in Step 1, Step 2 and every later run on this computer. You also get a separate name map to keep private; extra time is negligible)</span></label>
 <label style="display:block;margin:6px 0 0 24px"><input type="checkbox" id="anonmap" checked disabled> Also give me the name map <span class="mut">(a separate file, real name &rarr; anonymised name, with its own download button. Keep it private.)</span></label>
-<label style="display:block;margin-top:8px"><input type="checkbox" id="listpaths" checked> Step 1: also list every file's path, size and date by file type <span class="mut">(adds a few seconds on a fast disk, nothing noticeable on a slow disk or file server; the zip grows by about 11 bytes per file. Uncheck to keep file names out of the Step 1 result.)</span></label>
+
 <label style="display:block;margin-top:8px"><input type="checkbox" id="fresh"> Start from scratch <span class="mut">(normally a stopped run continues where it stopped; tick this to ignore saved progress)</span></label>
 <div class="row" style="margin-top:8px"><button id="goquick" title="Counts the files of each type and their size. Nothing is opened, so it is very fast.">Step 1: quick count</button>
 <button id="go" title="The complete profile (file details, references inside assemblies, drawing sheets). Takes much longer.">Step 2: full profile</button></div>
@@ -129,7 +129,7 @@ const left=s=>s==null?"":s<90?" - about "+Math.round(s)+" s left":s<5400?" - abo
 async function start(kind){$("res").textContent="";$("bar").style.display="none";$("barlabel").textContent="";
  if(mode=="pick"&&!sel.length){$("res").innerHTML="<span class='er'>Tick at least one folder first.</span>";return}
  busy(true);
- const o={fresh:$("fresh").checked,kind:kind,anon_names:$("anonn").checked,anon_map:$("anonmap").checked,list_paths:$("listpaths").checked,dl_cloud:$("dlcloud").checked};
+ const o={fresh:$("fresh").checked,kind:kind,anon_names:$("anonn").checked,anon_map:$("anonmap").checked,dl_cloud:$("dlcloud").checked};
  const body=mode=="pick"?{t:T,paths:sel,...o}:{t:T,path:$("p").value,...o};
  const r=await fetch("/api/start",{method:"POST",body:JSON.stringify(body)});const j=await r.json();
  if(j.error){$("res").innerHTML="<span class='er'>"+esc(j.error)+"</span>";busy(false);return}poll()}
@@ -699,7 +699,7 @@ class Handler(BaseHTTPRequestHandler):
             fp.CONTROL.reset(); HIST.clear(); fp.LIVE.clear(); STATE.update(state="running", log=[], result=None, error=None, fail=None,
                          progress={"phase": "scan", "files": 0, "total_files": 0, "bytes": 0, "total_bytes": 0})
         threading.Thread(target=_guarded, args=(_run, path, folders or None, bool(body.get("anon")), 2, 1,
-                                                          bool(body.get("fresh")), body.get("kind") == "quick", bool(body.get("anon_names")), body.get("anon_map", True) is not False, body.get("list_paths", True) is not False,
+                                                          bool(body.get("fresh")), body.get("kind") == "quick", bool(body.get("anon_names")), body.get("anon_map", True) is not False, True,                                          # file paths are always listed (no option)
                                                           bool(body.get("dl_cloud"))), daemon=True).start()
         self._json({"ok": True})
 
