@@ -151,7 +151,7 @@ class Workbook:
 
     @staticmethod
     def _write_sheet(f, rows, widths, freeze, merges, heights):
-        w = lambda s: f.write(s.encode("utf-8"))
+        w = lambda s: f.write(s.encode("utf-8", "backslashreplace"))
         w('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">')
         w("<sheetViews><sheetView workbookViewId=\"0\">")
         if freeze:

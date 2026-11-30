@@ -107,7 +107,7 @@ class NameMap:
             if self._key is None:
                 hit = (f"{self._prefix[kind]}-{self.run}-{len(table) + 1:0{self._width[kind]}d}", name)
             else:
-                digest = hmac.new(self._key, f"{kind}\0{key}".encode("utf-8"), hashlib.sha256).hexdigest()
+                digest = hmac.new(self._key, f"{kind}\0{key}".encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
                 n, used = HEX_WIDTH[kind], self._used[kind]
                 while digest[:n] in used and n < len(digest):
                     n += 2                                  # two different names, one code: the later one gets a longer code (about 1 in 10^12 files)
@@ -179,7 +179,7 @@ class NameMap:
                        "Keep that file and this zip private; whoever has the key can check a guessed name against a code. A copy of the key is in Name_Key.txt here:\r\n"
                        "put it back as that file on another computer to get the same codes there. Delete the key file to start new, unrelated codes.\r\n")
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("Name_Map.csv", "﻿" + buf.getvalue())
+            z.writestr("Name_Map.csv", ("﻿" + buf.getvalue()).encode("utf-8", "backslashreplace"))
             z.writestr("README.txt", readme)
             if self.stable:
                 z.writestr("Name_Key.txt", self._key.hex() + "\r\n")

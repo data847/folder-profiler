@@ -494,7 +494,7 @@ class ListingCache:
         self.db = sqlite3.connect(os.path.join(self.dir, "listing.db"), check_same_thread=False, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=OFF")
         self.db.execute("PRAGMA synchronous=OFF")
-        self.db.execute("CREATE TABLE f(k TEXT PRIMARY KEY, v BLOB) WITHOUT ROWID")
+        self.db.execute("CREATE TABLE f(k BLOB PRIMARY KEY, v BLOB) WITHOUT ROWID")     # key as bytes: a Windows name can hold a lone surrogate
         self.buf, self.lock = [[] for _ in range(nthreads)], threading.Lock()
         self.bytes, self.max, self.full, self.stored = 0, int(max_bytes), False, 0
 
@@ -503,7 +503,7 @@ class ListingCache:
             return
         import pickle
         blob = pickle.dumps((subnames, ents), 4)
-        self.buf[k].append((f"{ui}\0{rel}", blob))
+        self.buf[k].append((f"{ui}\0{rel}".encode("utf-8", "surrogatepass"), blob))
         if len(self.buf[k]) >= 200:
             self._flush(k)
 
@@ -525,7 +525,7 @@ class ListingCache:
 
     def get(self, ui, rel):
         import pickle
-        row = self.db.execute("SELECT v FROM f WHERE k=?", (f"{ui}\0{rel}",)).fetchone()
+        row = self.db.execute("SELECT v FROM f WHERE k=?", (f"{ui}\0{rel}".encode("utf-8", "surrogatepass"),)).fetchone()
         return pickle.loads(row[0]) if row else None
 
     def close(self):
@@ -616,7 +616,7 @@ def _save_json(path, obj):
 
 def _write_csv_atomic(path, rows):
     tmp = path + ".tmp"
-    with open(tmp, "w", newline="", encoding="utf-8") as f:
+    with open(tmp, "w", newline="", encoding="utf-8", errors="surrogatepass") as f:     # lossless: a Windows name can hold a lone surrogate
         csv.writer(f, lineterminator="\r\n").writerows(rows)
     os.replace(tmp, path)
 
@@ -1094,7 +1094,7 @@ def write_path_lists(z, units, paths, nm=None):
         member = _safe_member(ext, used)
         index[ext] = member
         with z.open(f"Paths/{member}.csv", "w", force_zip64=True) as raw:
-            out = io.TextIOWrapper(raw, encoding="utf-8", newline="")
+            out = io.TextIOWrapper(raw, encoding="utf-8", errors="backslashreplace", newline="")
             out.write("\ufeff")
             w = csv.writer(out, lineterminator="\r\n")
             w.writerow(["project", "path", "size_bytes", "modified_utc"])
@@ -1156,7 +1156,7 @@ def quick_scan(root, out_dir, log=print, label=None, folders=None, workers=None,
         w = csv.writer(buf, lineterminator="\r\n")
         w.writerow(header)
         w.writerows(rows)
-        return ("\ufeff" + buf.getvalue()).encode("utf-8")
+        return ("\ufeff" + buf.getvalue()).encode("utf-8", "backslashreplace")
     nm = _name_map(anonymize_names, out_dir)
     pname = (lambda n: nm.project(n)) if nm else (lambda n: n)
     ext_rows = [[units[ui][0], ext, n, b, b // max(1, n)] for (ui, ext), (n, b) in sorted(ext_stats.items(), key=lambda kv: (units[kv[0][0]][0].lower(), -kv[1][0]))]
@@ -1199,7 +1199,7 @@ def quick_scan(root, out_dir, log=print, label=None, folders=None, workers=None,
         paths_s = time.time() - t_paths
         z.writestr("Run_info.csv", csv_bytes(["key", "value"], info + code_build() + ([["seconds_writing_path_lists", round(paths_s, 1)], ["path_list_spills_to_disk", res["paths"].spills]] if want_paths else []) + [["peak_memory_mb", _peak_mb()]]))
         z.writestr("WHAT_IS_IN_THIS_ZIP.txt", (what + ("Paths/<type>.csv lists EVERY file of that type: project, path inside the project, size and modified date (read from the folder listing; "
-                                                       "no file was opened). Paths_Index.csv says how many files each list has.\r\n" if want_paths else "")).encode("utf-8"))
+                                                       "no file was opened). Paths_Index.csv says how many files each list has.\r\n" if want_paths else "")).encode("utf-8", "backslashreplace"))
     if res.get("paths"):
         res["paths"].close()
     map_zip = ""
@@ -1867,7 +1867,7 @@ def profile(root, out_dir, log=print, label=None, folders=None, workers=None, pr
             cur = dict(left.get(pname, ()))
             fpath = os.path.join(state_dir, "dirs", f"u{by_name[pname]}.csv")
             if os.path.exists(fpath):
-                with open(fpath, newline="", encoding="utf-8") as fh:
+                with open(fpath, newline="", encoding="utf-8", errors="surrogatepass") as fh:
                     for d in csv.reader(fh):
                         cur.setdefault(d[0], (pname, d[1], int(d[2]), d[3]))
             for d, v in sorted(cur.items(), key=lambda kv: (kv[1][2], kv[0])):
@@ -1877,7 +1877,7 @@ def profile(root, out_dir, log=print, label=None, folders=None, workers=None, pr
     if EXT_CLASSES and not read_all:
         for ui in range(len(units)):
             for fpath in chunk_files_of("rows", ui):
-                with open(fpath, encoding="utf-8", newline="") as fh:
+                with open(fpath, encoding="utf-8", errors="surrogatepass", newline="") as fh:
                     for row in csv.reader(fh):
                         if row[6].startswith(HIT_PREFIXES) and head_policy(row[2]) == "sample":
                             hit_types.add((row[0], row[2]))
@@ -1886,10 +1886,10 @@ def profile(root, out_dir, log=print, label=None, folders=None, workers=None, pr
     tmp_zip = zip_path + ".tmp"
     with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as z:
         with z.open("Files.csv", "w", force_zip64=True) as out:
-            out.write(("﻿" + ",".join(columns()) + "\r\n").encode("utf-8"))
+            out.write(("﻿" + ",".join(columns()) + "\r\n").encode("utf-8", "backslashreplace"))
             for ui in range(len(units)):
                 for fpath in chunk_files_of("rows", ui):
-                    text = open(fpath, encoding="utf-8", newline="").read()
+                    text = open(fpath, encoding="utf-8", errors="surrogatepass", newline="").read()
                     rows_in = csv.reader(io.StringIO(text))
                     rewritten = False
                     if hit_types and tier >= 1:                    # a sampled type showed CAD content: read the files of that type that were skipped
@@ -1914,14 +1914,14 @@ def profile(root, out_dir, log=print, label=None, folders=None, workers=None, pr
                             renamed.append(row)
                         buf_ = io.StringIO(newline="")
                         csv.writer(buf_, lineterminator="\r\n").writerows(renamed)
-                        out.write(buf_.getvalue().encode("utf-8"))
+                        out.write(buf_.getvalue().encode("utf-8", "backslashreplace"))
                         rows_in = renamed
                     elif rewritten:
                         buf_ = io.StringIO(newline="")
                         csv.writer(buf_, lineterminator="\r\n").writerows(rows_in)
-                        out.write(buf_.getvalue().encode("utf-8"))
+                        out.write(buf_.getvalue().encode("utf-8", "backslashreplace"))
                     else:
-                        out.write(text.encode("utf-8"))
+                        out.write(text.encode("utf-8", "backslashreplace"))
                     for row in rows_in:
                         proj_, ext_, size_, mod_ = row[0], row[2], int(row[3]), row[4]
                         p = proj_stats.setdefault(proj_, [0, 0, mod_, mod_, set()])
@@ -1939,24 +1939,24 @@ def profile(root, out_dir, log=print, label=None, folders=None, workers=None, pr
             buf = io.StringIO(newline="")
             w = csv.writer(buf, lineterminator="\r\n")
             w.writerow(header); w.writerows(rows)
-            z.writestr(name, ("﻿" + buf.getvalue()).encode("utf-8"))
+            z.writestr(name, ("﻿" + buf.getvalue()).encode("utf-8", "backslashreplace"))
 
         if tier >= 2:
             with z.open("Links.csv", "w", force_zip64=True) as out:
-                out.write(("﻿" + "project,file_no,ext,kind,parent,child\r\n").encode("utf-8"))
+                out.write(("﻿" + "project,file_no,ext,kind,parent,child\r\n").encode("utf-8", "backslashreplace"))
                 for ui in range(len(units)):
                     for fpath in chunk_files_of("links", ui):
-                        ltext = open(fpath, encoding="utf-8", newline="").read()
+                        ltext = open(fpath, encoding="utf-8", errors="surrogatepass", newline="").read()
                         if nm:                                     # project, the referencing product (STEP) and the referenced name
                             lrows = [[nm.project(r[0]), r[1], r[2], r[3], nm.file(r[4]), nm.file(r[5])] for r in csv.reader(io.StringIO(ltext))]
                             lbuf = io.StringIO(newline="")
                             csv.writer(lbuf, lineterminator="\r\n").writerows(lrows)
                             ltext = lbuf.getvalue()
-                        out.write(ltext.encode("utf-8"))
+                        out.write(ltext.encode("utf-8", "backslashreplace"))
         rp_rows = []
         for ui in range(len(units)):
             for fpath in chunk_files_of("problems", ui):
-                for r in csv.reader(open(fpath, newline="", encoding="utf-8")):
+                for r in csv.reader(open(fpath, newline="", encoding="utf-8", errors="surrogatepass")):
                     rp_rows.append([nm.project(r[0]) if nm else r[0]] + r[1:])
         if rp_rows:
             put("Read_Problems.csv", ["project", "file_no", "ext", "stage", "reason"], rp_rows)
@@ -1970,7 +1970,7 @@ def profile(root, out_dir, log=print, label=None, folders=None, workers=None, pr
               ((nm.folder_path(rel) if kind == "folder" else nm.file_path(rel)) if nm else rel) if tier >= 1 else "", why]
              for proj_, uu in man["units"].items() for rel, kind, why in uu.get("unreadable", [])])
         with z.open("Dirs.csv", "w", force_zip64=True) as out:                  # streamed: written 5,000 rows at a time
-            out.write(("\ufeff" + ",".join(["dir_id", "project", "parent_dir_id", "depth"] + (["name"] if tier >= 1 else [])) + "\r\n").encode("utf-8"))
+            out.write(("\ufeff" + ",".join(["dir_id", "project", "parent_dir_id", "depth"] + (["name"] if tier >= 1 else [])) + "\r\n").encode("utf-8", "backslashreplace"))
             buf_, w_, n_ = io.StringIO(newline=""), None, 0
             w_ = csv.writer(buf_, lineterminator="\r\n")
             for d, v in dir_rows():
@@ -1978,8 +1978,8 @@ def profile(root, out_dir, log=print, label=None, folders=None, workers=None, pr
                             + ([(nm.project(v[3]) if v[2] == 0 and v[3] == v[0] else nm.folder(v[3])) if nm else v[3]] if tier >= 1 else []))
                 n_ += 1
                 if n_ % 5000 == 0:
-                    out.write(buf_.getvalue().encode("utf-8")); buf_.seek(0); buf_.truncate()
-            out.write(buf_.getvalue().encode("utf-8"))
+                    out.write(buf_.getvalue().encode("utf-8", "backslashreplace")); buf_.seek(0); buf_.truncate()
+            out.write(buf_.getvalue().encode("utf-8", "backslashreplace"))
         if hit_read:
             put("Content_Hits.csv", ["project", "ext", "files_read_after_the_sample_showed_cad_content"],
                 [[nm.project(pj) if nm else pj, ex, n_] for (pj, ex), n_ in sorted(hit_read.items())])
@@ -2040,7 +2040,7 @@ def profile(root, out_dir, log=print, label=None, folders=None, workers=None, pr
                 ["avg_MB_per_s", round(bytes_out / 1e6 / max(1.0, proc_s + man["prescan_s"]), 1)],
                 ["avg_files_per_s", round(nfiles_out / max(1.0, proc_s + man["prescan_s"]))]]
         put("Run_info.csv", ["key", "value"], info + code_build())
-        z.writestr("WHAT_IS_IN_THIS_ZIP.txt", what_is(tier, anonymize_assembly_names, bool(nm)).encode("utf-8"))
+        z.writestr("WHAT_IS_IN_THIS_ZIP.txt", what_is(tier, anonymize_assembly_names, bool(nm)).encode("utf-8", "backslashreplace"))
         # ---- shareable run statistics
         phases = [["phase", "wall_seconds", "files", "GB", "MB_per_s", "files_per_s", "note"],
                   ["scan (count files and bytes)", round(man["prescan_s"], 1), total_files, round(total_bytes / 1e9, 2),
@@ -2058,9 +2058,9 @@ def profile(root, out_dir, log=print, label=None, folders=None, workers=None, pr
         mon.stop(); rlog.close()
         log_files = {"Run_log.csv": open(os.path.join(state_dir, "Run_log.csv"), "rb").read(),
                      "Run_metrics.csv": open(os.path.join(state_dir, "Run_metrics.csv"), "rb").read()}
-        buf = io.StringIO(newline=""); csv.writer(buf, lineterminator="\r\n").writerows(phases); log_files["Run_phases.csv"] = ("﻿" + buf.getvalue()).encode("utf-8")
+        buf = io.StringIO(newline=""); csv.writer(buf, lineterminator="\r\n").writerows(phases); log_files["Run_phases.csv"] = ("﻿" + buf.getvalue()).encode("utf-8", "backslashreplace")
         buf = io.StringIO(newline=""); w = csv.writer(buf, lineterminator="\r\n"); w.writerow(["key", "value"]); w.writerows(sysrows)
-        log_files["System_info.csv"] = ("﻿" + buf.getvalue()).encode("utf-8")
+        log_files["System_info.csv"] = ("﻿" + buf.getvalue()).encode("utf-8", "backslashreplace")
         for name, data in log_files.items():
             z.writestr(name, data)
     os.replace(tmp_zip, zip_path)
@@ -2068,7 +2068,7 @@ def profile(root, out_dir, log=print, label=None, folders=None, workers=None, pr
         for name, data in log_files.items():
             z.writestr(name, data)
         z.writestr("README.txt", "Run statistics from the Folder Profiler: timings per step, a CPU / memory / read-speed sample every few seconds, and the "
-                                  "machine description. No file names or file contents; project folder names appear in Run_log.csv unless the run was made with name anonymisation.\r\n".encode("utf-8"))
+                                  "machine description. No file names or file contents; project folder names appear in Run_log.csv unless the run was made with name anonymisation.\r\n".encode("utf-8", "backslashreplace"))
     shutil.rmtree(state_dir, ignore_errors=True)
     try:
         os.rmdir(os.path.join(out_dir, ".resume"))
@@ -2195,7 +2195,7 @@ def make_fail_log(out_dir, problem, scanned="", context=None, ui_log=None, redac
                            + ("Everything below the scanned folder was hidden because name anonymisation was on.\r\n" if redact_paths else ""))
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for n, t in files.items():
-            z.writestr(n, t.encode("utf-8"))
+            z.writestr(n, t.encode("utf-8", "backslashreplace"))
     LAST_RUN["fail_log"] = path
     return path
 
@@ -2300,7 +2300,7 @@ def main(argv=None):
         except Exception:
             log = os.path.join(out_dir, "error_log.txt")
             os.makedirs(out_dir, exist_ok=True)
-            open(log, "w").write(scrub_paths(traceback.format_exc(), folder))
+            open(log, "w", encoding="utf-8", errors="backslashreplace").write(scrub_paths(traceback.format_exc(), folder))
             print(f"\nSomething went wrong. Please send us this file: {log}")
             return 1
         LAST_RUN["scan"] = True
@@ -2327,7 +2327,7 @@ def main(argv=None):
         log = os.path.join(out_dir, "error_log.txt")
         os.makedirs(out_dir, exist_ok=True)
         tb = traceback.format_exc()
-        open(log, "w").write(scrub_paths(tb, folder))
+        open(log, "w", encoding="utf-8", errors="backslashreplace").write(scrub_paths(tb, folder))
         try:
             fl = make_fail_log(out_dir, tb, scanned=folder, context={"mode": "full profile", "level": a.level, "workers": a.workers,
                                                                       "anonymize_names": a.anonymize_names}, redact_paths=a.anonymize_names)
