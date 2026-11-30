@@ -26,5 +26,5 @@ with tempfile.TemporaryDirectory() as t:
     resp = urllib.request.urlopen(f"{base}/api/download?t={T}")
     data = resp.read()
     check("download is a spreadsheet", ("spreadsheetml" in resp.headers["Content-Type"], data[:2]), (True, b"PK"))
-    check("workbook has the 7 sheets", sum(n.startswith("xl/worksheets/") for n in zipfile.ZipFile(io.BytesIO(data)).namelist()), 7)
+    check("workbook has the 8 sheets (7 template + Part History)", sum(n.startswith("xl/worksheets/") for n in zipfile.ZipFile(io.BytesIO(data)).namelist()), 8)
 sys.exit(1 if any(bad) else 0)

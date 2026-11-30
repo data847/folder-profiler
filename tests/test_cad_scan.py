@@ -169,10 +169,10 @@ with tempfile.TemporaryDirectory() as t:
     import io as _io
     with open(xlsx, 'rb') as _fh:
         z = zf.ZipFile(_io.BytesIO(_fh.read()))          # in memory: a handle left open on the file stops Windows deleting the temp folder
-    check("workbook has the 7 sheets of the template", sorted(n for n in z.namelist() if n.startswith("xl/worksheets/")), [f"xl/worksheets/sheet{i}.xml" for i in range(1, 8)])
+    check("workbook has the 7 template sheets plus Part History", sorted(n for n in z.namelist() if n.startswith("xl/worksheets/")), [f"xl/worksheets/sheet{i}.xml" for i in range(1, 9)])
     wbx = z.read("xl/workbook.xml").decode()
     check("sheet names in order", [s.split('"')[0] for s in wbx.split('<sheet name="')[1:]],
-          ["Read Me", "Field Logic", "Projects", "Real Files", "Excluded Files", "Project Map", "Not Checked"])
+          ["Read Me", "Field Logic", "Projects", "Real Files", "Excluded Files", "Project Map", "Not Checked", "Part History"])
 
     # read the workbook back with a tiny parser: sheet -> rows of cell text
     import re
@@ -191,7 +191,7 @@ with tempfile.TemporaryDirectory() as t:
     proj = sheet(3)
     byname = {r.get("B"): r for r in proj[3:] if r.get("B")}
     print("projects:", [(r.get("A"), r.get("B"), r.get("C")) for r in proj[3:]])
-    check("header row 3 has the 43 template columns", len(proj[2]), 43)
+    check("header row 3 has the 43 template columns + 5 build-history columns", len(proj[2]), 48)
     a = byname.get("JobA")
     check("JobA is a project", a is not None, True)
     if a:

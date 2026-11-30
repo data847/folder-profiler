@@ -30,11 +30,12 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import cad_history  # noqa: E402
 import cad_links  # noqa: E402
 import xlsx_min  # noqa: E402
 from xlsx_min import F, MAX_ROWS  # noqa: E402
 
-SCAN_VERSION = "2.0"
+SCAN_VERSION = "2.1"
 MAX_DEPTH = 5                                   # 0.3: archive inside archive
 READ_CAP = 256 * 1024 * 1024                    # files above this are hashed but their content is not read
 MAX_NESTED_BYTES = 1024 * 1024 * 1024           # a nested archive is held in memory while it is opened
@@ -85,14 +86,14 @@ LIMITS = [
 # =====================================================================================================  records
 class Rec:
     __slots__ = ("pdir", "arch", "inner", "dir", "name", "name_l", "ext", "cat", "size", "mtime", "md5", "status", "reason", "same_as",
-                 "refs", "kind", "body_md5", "body_len", "check", "pid", "comp", "res")
+                 "refs", "kind", "body_md5", "body_len", "check", "pid", "comp", "res", "hist")
 
     def __init__(self, pdir, arch, inner, name, size, mtime):
         self.pdir, self.arch, self.inner, self.name, self.size, self.mtime = pdir, arch, inner, name, size, mtime
         self.name_l = name.lower()
         self.ext, self.cat = classify(name)
         self.dir = virtual_dir(pdir, arch, inner)
-        self.md5 = self.body_md5 = self.same_as = self.refs = self.kind = self.comp = self.res = None
+        self.md5 = self.body_md5 = self.same_as = self.refs = self.kind = self.comp = self.res = self.hist = None
         self.body_len = 0
         self.status, self.reason, self.check, self.pid = "real", "", "", None
 
@@ -296,6 +297,7 @@ class Ctx:
         self.read_errors = collections.Counter()
         self.tools = find_archive_tools()
         self.tmp_root = None
+        self.hist_cache = {}                      # whole-file md5 -> build-history result (identical files are analysed once)
         self.zip_cache = _ZipCache()
         self.progress = lambda *a: None
         self.checkpoint = lambda: None
@@ -352,6 +354,24 @@ def analyse(ctx, rec, opener, size):
         ctx.read_errors[type(exc).__name__] += 1
 
 
+def build_history(ctx, rec, data):
+    """Part build history (added to the template, not in Field Logic): (result, reason, design features, Solid Edge format). Analysed once per distinct file."""
+    hit = ctx.hist_cache.get(rec.md5)
+    if hit is not None:
+        return hit
+    try:
+        row = cad_history.check_bytes(rec.name, data)
+        if row is None or row["result"] not in ("HISTORY", "PARTIAL_HISTORY", "NO_HISTORY", "UNKNOWN", "UNREADABLE"):
+            res = ("UNKNOWN", "not recognised as a Solid Edge part: check by hand", "", "")
+        else:
+            ev = row.get("evidence") or {}
+            res = (row["result"], row["reason"], "; ".join(ev.get("design_features") or {}), ev.get("format") or "")
+    except Exception as exc:  # noqa: BLE001  one odd file never stops the scan
+        res = ("UNKNOWN", f"build-history check failed ({type(exc).__name__}): check by hand", "", "")
+    ctx.hist_cache[rec.md5] = res
+    return res
+
+
 def _judge(ctx, rec, data, f):
     cat, ext, size = rec.cat, rec.ext, rec.size
     if cat == "Part":
@@ -359,6 +379,7 @@ def _judge(ctx, rec, data, f):
             r = se_body(data)
             if r[0] == "body":
                 rec.body_md5, rec.body_len, rec.check = r[1], r[2], "3D body found"
+                rec.hist = build_history(ctx, rec, data)
             elif r[0] == "none":
                 rec.status, rec.reason, rec.check = "blank", "No 3D body (no STREAM0.X_B / STREAM0.P_B)", "No 3D body"
             elif r[0] == "marker":
@@ -1313,8 +1334,21 @@ PROJECT_HEADERS = ["Project ID", "Project Name", "Project Type", "Project Folder
                    "Total Real 3D Files (Parts + Assemblies)", "Total Real 2D Files (Drawings)", "Total Real Exchange Files", "Total Real Other Files",
                    "Total Real Files", "Main Assembly (detected)", "Parts Referenced", "Found – Real, in Project Folder", "Found – Real, in Other Folder",
                    "Found – Empty Placeholder Only", "Missing", "Part Linkage %", "Final Assembly Drawing Present (Y/N)", "Content Check Level", "Notes",
-                   "Check (must be 0)"]
-PROJECT_WIDTHS = [9, 30, 12, 44, 11] + [12] * 27 + [30, 12, 12, 12, 12, 12, 12, 14, 22, 30, 12]
+                   "Check (must be 0)"] + ["HISTORY", "PARTIAL_HISTORY", "NO_HISTORY", "UNKNOWN", "UNREADABLE"]
+PROJECT_WIDTHS = [9, 30, 12, 44, 11] + [12] * 27 + [30, 12, 12, 12, 12, 12, 12, 14, 22, 30, 12] + [14] * 5
+HISTORY_RESULTS = ("HISTORY", "PARTIAL_HISTORY", "NO_HISTORY", "UNKNOWN", "UNREADABLE")
+HISTORY_HEADERS = ["Build History: HISTORY", "Build History: PARTIAL_HISTORY", "Build History: NO_HISTORY", "Build History: UNKNOWN",
+                   "Build History: UNREADABLE"]
+HISTORY_NOTES = [
+    "Part build history (an addition to the template; it is not in Field Logic). Columns AR-AV of Projects and the last sheet 'Part History' say, for every REAL Solid Edge part "
+    "(.par / .psm, after blank, copy and debris exclusions), whether the part remembers how it was built. Only HISTORY parts can be used for feature-tree work.",
+    "HISTORY = the solid is built by design features (a sketch-based protrusion / revolve / sweep / loft / tab ... then cutouts, holes, rounds ...), with no imported or copied solid underneath, "
+    "no Direct Edit and no import marks in the geometry.",
+    "PARTIAL_HISTORY = design features exist but on top of an imported / copied solid, or the shape was also changed by a Direct Edit outside the feature tree. NO_HISTORY = only an imported / copied / "
+    "directly edited solid, or an empty part. UNKNOWN = a feature type the check has never seen: look at it by hand. UNREADABLE = damaged file.",
+    "Parts in other CAD formats (SolidWorks, Inventor, Creo ...) are not assessed and appear in none of these columns. The result comes from the file content, not the file name; "
+    "see the 'Reason' column of Part History for the evidence of each part. Method adapted from cad_history_check 3.0 (2026-11-30).",
+]
 L = xlsx_min.col_letter
 
 
@@ -1367,7 +1401,10 @@ def project_row(p, n, c, link, final, level):
               F(f'IF((AH{n}-AK{n})=0,"",AI{n}/(AH{n}-AK{n}))', (inp / den) if den else "", "pct"), final]
     r += [level, "; ".join(p.notes)]
     r.append(F(f"E{n}-(F{n}+J{n}+O{n}+S{n}+W{n})-AA{n}", 0, "int"))
-    return r, dict(total=total, A_t=A_t, A_r=A_r, A_d=A_d, A_b=A_b, P_t=P_t, P_r=P_r, P_d=P_d, P_b=P_b, P_i=P_i, D_t=D_t, D_r=D_r, D_d=D_d,
+    hc = collections.Counter(f.hist[0] for f in p.files if f.cat == "Part" and f.status == "real" and f.hist)
+    hv = [hc[k] for k in HISTORY_RESULTS]
+    r += [i(v) for v in hv]
+    return r, dict(hist=hv, total=total, A_t=A_t, A_r=A_r, A_d=A_d, A_b=A_b, P_t=P_t, P_r=P_r, P_d=P_d, P_b=P_b, P_i=P_i, D_t=D_t, D_r=D_r, D_d=D_d,
                    D_b=D_b, X_t=X_t, X_r=X_r, X_d=X_d, X_b=X_b, O_t=O_t, O_r=O_r, O_d=O_d, O_j=O_j, nc=nc, link=link)
 
 
@@ -1407,6 +1444,7 @@ def write_workbook(path, ctx, projects, rows_by_project, meta):
     rm += [[""], [("This scan run", "bold")]]
     for k, v in meta.items():
         rm.append([(k, "bold"), (str(v), "wrap")])
+    rm += [[""], [("Part build history (added)", "bold")]] + [["", (x, "wrap")] for x in HISTORY_NOTES]
     rm += [[""], [("Known limits of this version", "bold")]] + [["", (x, "wrap")] for x in LIMITS]
     wb.add_sheet("Read Me", rm, widths=[18, 120])
     # ---- Field Logic
@@ -1429,14 +1467,15 @@ def write_workbook(path, ctx, projects, rows_by_project, meta):
     merges = []
     spans = [("Project", 1, 5), ("Assembly files", 6, 9), ("Part files", 10, 14), ("Drawing files (2D)", 15, 18),
              ("3D exchange files (STEP / IGES / Parasolid / STL)", 19, 22), ("Other files", 23, 27), ("Real file totals", 28, 32),
-             ("Part linkage (main assembly)", 33, 39), ("Drawing", 40, 40), ("Quality", 41, 43)]
+             ("Part linkage (main assembly)", 33, 39), ("Drawing", 40, 40), ("Quality", 41, 43),
+             ("Part build history (real Solid Edge parts)", 44, 48)]
     cells = {}
     for label, a, b in spans:
         for c_ in range(a, b + 1):
             cells[c_] = (label if c_ == a else "", "group")
         if b > a:
             merges.append(f"{L(a)}2:{L(b)}2")
-    group_row = [cells[i] for i in range(1, 44)]
+    group_row = [cells[i] for i in range(1, 49)]
 
     def rows():
         yield head1
@@ -1509,6 +1548,18 @@ def write_workbook(path, ctx, projects, rows_by_project, meta):
         for d, reason in ctx.nc_dirs:
             yield [ctx.dir_pid(d), "/".join(d), "", "(folder)", reason]
     wb.add_sheet("Not Checked", [nc_head] + list(nc_rows()), widths=[9, 80, 30, 10, 70], freeze=(1, 0))
+    # ---- Part History (added: not part of the template)
+    ph_head = [(h, "header") for h in ["Project ID", "Project Name", "File Name", "Folder Path (relative)", "Inside Archive", "Build History", "Reason",
+                                         "Design Features Found", "Solid Edge Format"]]
+
+    def ph_rows():
+        for p in projects:
+            for f in sorted((x for x in p.files if x.cat == "Part" and x.status == "real" and x.hist), key=lambda x: (x.dir, x.name_l)):
+                res, why, feats, fmt = f.hist
+                yield [f.pid, p.name, f.name, rel_folder(f), inside_archive(f), res, why, feats, (fmt, "int") if fmt != "" else ""]
+    ph_w = [9, 28, 40, 60, 28, 18, 90, 40, 10]
+    for nm, rows_ in sheet_chunks("Part History", ph_head, ph_rows(), ph_w):
+        wb.add_sheet(nm, rows_, widths=ph_w, freeze=(1, 0))
     wb.save(path)
 
 
@@ -1532,8 +1583,9 @@ def r_all(rows):
         out.append(F(f"SUM({c_}{n0}:{c_}{n1})", sum(x[k] for x in links), "total_int"))
     out += [("", "total_text")] * 4
     out.append(F(f"SUM(AQ{n0}:AQ{n1})", 0, "total_int"))
-    # keep exactly 43 columns
-    return out[:43]
+    for k, c_ in enumerate(("AR", "AS", "AT", "AU", "AV")):                  # build history (added after the 43 template columns)
+        out.append(F(f"SUM({c_}{n0}:{c_}{n1})", sum(r["m"]["hist"][k] for r in rows), "total_int"))
+    return out[:48]
 
 
 # =====================================================================================================  entry point

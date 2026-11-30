@@ -63,7 +63,7 @@ without any evidence as Unclassified, and no longer called AutoCAD-heavy project
   (tested). Measured on a warm SSD (macOS): about 165,000 files per second (300,000 files in 1.8 s); 60,000 files in 0.5 s against 3.3 s for step 2; on a cold hard disk the gap is far larger because step 1 never opens a file.
 - **Step 2 - CAD project scan** (the default run; `cad_scan.py`): reads **every file's content** (MD5 hash, Solid Edge 3D-body check, assembly component
   names), opens zip / tar / gz (and rar / 7z when 7-Zip, unrar or bsdtar is installed) up to 5 levels deep, splits the folder tree into projects and writes
-  **one workbook** `scan_<folder>_<date>.xlsx` with the tabs Read Me, Field Logic, Projects, Real Files, Excluded Files, Project Map and Not Checked. The rules are
+  **one workbook** `scan_<folder>_<date>.xlsx` with the tabs Read Me, Field Logic, Projects, Real Files, Excluded Files, Project Map, Not Checked and Part History (build history of each real Solid Edge part: HISTORY / PARTIAL_HISTORY / NO_HISTORY / UNKNOWN / UNREADABLE, plus five count columns at the end of Projects; an addition to the template, method adapted from `cad_history_check` 3.0). The rules are
   the *Field Logic* tab of the LH2 CAD Project Scan sheet (`scan_docs.json` holds that tab verbatim and is copied into the workbook; `LIMITS` in `cad_scan.py`
   lists what is not covered). Only names, paths, sizes, dates, hashes and counts are written; no geometry or text leaves the machine. Online-only (cloud)
   files are listed in Not Checked unless `--download-cloud-files` / the UI box is used. A scan is **not resumable** and **name anonymisation does not apply**.
