@@ -139,6 +139,17 @@ def iso(ts):
         return ""
 
 
+def zip_time(date_time, fallback):
+    """A zip member's date as a timestamp; the archive's own date when the member's is before 1980 or impossible (month 0, day 32 ...).
+    Zip tools write such dates, and one of them must not stop the scan (a scan cannot be resumed)."""
+    if date_time[0] < 1980:
+        return fallback
+    try:
+        return datetime(*date_time, tzinfo=timezone.utc).timestamp()
+    except (ValueError, OverflowError):
+        return fallback
+
+
 def is_cloud(st):
     return bool(getattr(st, "st_file_attributes", 0) & TIER_MASK or getattr(st, "st_flags", 0) & SF_DATALESS)
 
@@ -478,7 +489,7 @@ def expand_archive(ctx, name, opener, size, pdir, arch, inner, depth, out, mtime
                         parts = _split(i.filename)
                         if not parts:
                             continue
-                        mt = datetime(*i.date_time, tzinfo=timezone.utc).timestamp() if i.date_time[0] >= 1980 else mtime
+                        mt = zip_time(i.date_time, mtime)
                         _member(ctx, parts, i.file_size, mt, lambda zf=zf, i=i: zf.open(i), pdir, my_arch, depth, out)
             elif kind == "tar":
                 with tarfile.open(fileobj=f, mode="r:*") as tf:
@@ -572,7 +583,7 @@ def _nested(ctx, name, data, pdir, my_arch, inner, depth, out, mtime, fobj=None,
                 for i in infos:
                     parts = _split(i.filename)
                     if parts:
-                        mt = datetime(*i.date_time, tzinfo=timezone.utc).timestamp() if i.date_time[0] >= 1980 else mtime
+                        mt = zip_time(i.date_time, mtime)
                         _member(ctx, parts, i.file_size, mt, lambda zf=zf, i=i: zf.open(i), pdir, sub_chain, depth, out)
         elif kind == "tar":
             with tarfile.open(fileobj=bio, mode="r:*") as tf:
