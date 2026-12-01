@@ -294,7 +294,7 @@ def _write_error_log(text, scanned=""):
     for d in (OUT_DIR, tempfile.gettempdir()):
         try:
             os.makedirs(d, exist_ok=True)
-            with open(os.path.join(d, "error_log.txt"), "a") as f:     # appended: an earlier failure is not lost when a later one happens
+            with open(os.path.join(d, "error_log.txt"), "a", encoding="utf-8", errors="backslashreplace") as f:     # appended: an earlier failure is not lost when a later one happens
                 f.write("=== " + fp.now_utc() + " ===\n" + fp.scrub_paths(text, scanned).rstrip() + "\n\n")
             return
         except OSError:
@@ -507,7 +507,7 @@ class Handler(BaseHTTPRequestHandler):
         _write_error_log("web page server: " + (fmt % args if args else str(fmt)))
 
     def _send(self, code, body, ctype="application/json", extra=None):
-        data = body if isinstance(body, bytes) else body.encode()
+        data = body if isinstance(body, bytes) else body.encode("utf-8", "backslashreplace")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))

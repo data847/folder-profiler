@@ -836,7 +836,7 @@ def export_full(path, hub_name, store, api, stats, started):
              ("hashing", "none"), ("assembly_names", "none"), ("detail_level", 1), ("project_depth", 1), ("archives_mode", "off")] + extra_listing(store)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         with z.open("Files.csv", "w", force_zip64=True) as out:
-            out.write(_table(FILES_HEADER, []).encode("utf-8"))
+            out.write(_table(FILES_HEADER, []).encode("utf-8", "backslashreplace"))
             n = 0
             buf = io.StringIO(newline="")
             w = csv.writer(buf)
@@ -845,8 +845,8 @@ def export_full(path, hub_name, store, api, stats, started):
                 n += 1
                 w.writerow([proj, n, ext, size, mod, depth, tag, dir_id(pid_, fid_), "", rel, "", "", ""])
                 if n % 5000 == 0:
-                    out.write(buf.getvalue().encode("utf-8")); buf.seek(0); buf.truncate()
-            out.write(buf.getvalue().encode("utf-8"))
+                    out.write(buf.getvalue().encode("utf-8", "backslashreplace")); buf.seek(0); buf.truncate()
+            out.write(buf.getvalue().encode("utf-8", "backslashreplace"))
         z.writestr("Projects.csv", _table(["project", "file_count", "total_bytes", "distinct_extensions", "first_modified_utc", "last_modified_utc"],
                                           [[r[0], r[1], r[2] or 0, r[3], r[4] or "", r[5] or ""] for r in projects_]))
         z.writestr("Dirs.csv", _table(["dir_id", "project", "parent_dir_id", "depth", "name"],
@@ -913,7 +913,7 @@ def write_stats_zip(path, stats, started, n_projects, n_items):
         w = csv.writer(b, lineterminator="\r\n")
         w.writerow(header)
         w.writerows(rows)
-        return ("\ufeff" + b.getvalue()).encode("utf-8")
+        return ("\ufeff" + b.getvalue()).encode("utf-8", "backslashreplace")
     levels = {}
     for ev in stats.get("events", []):
         levels[ev[2]] = levels.get(ev[2], 0) + 1
@@ -926,7 +926,7 @@ def write_stats_zip(path, stats, started, n_projects, n_items):
         z.writestr("Run_log.csv", table(["timestamp_utc", "elapsed_s", "level", "phase", "message"], stats.get("events", [])))
         z.writestr("Run_stats.csv", table(["key", "value"], rows))
         z.writestr("README.txt", ("Run statistics from the Fusion cloud profiler: a timestamped diary of the run (retries and their causes, folders that could not be read) "
-                                  "and a few counters. No file contents and no access token. Project and folder names can appear in the log lines.\r\n").encode("utf-8"))
+                                  "and a few counters. No file contents and no access token. Project and folder names can appear in the log lines.\r\n").encode("utf-8", "backslashreplace"))
     return path
 
 

@@ -362,7 +362,7 @@ class RunLog:
         self.path, self.t0, self.echo = path, t0 or time.time(), echo
         self.lock = threading.Lock()
         new = not os.path.exists(path) or os.path.getsize(path) == 0
-        self.f = open(path, "a", newline="", encoding="utf-8")
+        self.f = open(path, "a", newline="", encoding="utf-8", errors="backslashreplace")
         self.w = csv.writer(self.f)
         if new:
             self.w.writerow(self.HEADER); self.f.flush()
@@ -555,7 +555,7 @@ class Monitor(threading.Thread):
         self.stop_ev = threading.Event()
         self.unavailable = set()
         new = not os.path.exists(path) or os.path.getsize(path) == 0
-        self.f = open(path, "a", newline="", encoding="utf-8")
+        self.f = open(path, "a", newline="", encoding="utf-8", errors="backslashreplace")
         self.w = csv.writer(self.f)
         if new:
             self.w.writerow(self.HEADER); self.f.flush()
