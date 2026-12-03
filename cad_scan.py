@@ -657,10 +657,28 @@ def _expand_external(ctx, name, f, size, pdir, my_arch, depth, out, mtime, archi
 
 
 # =====================================================================================================  walking
+def drive_parts(path, pm=os.path):
+    """Path parts of a folder when the picked folders sit on different drives (no common parent): the drive ("C:", "\\\\server\\share",
+    or the system root on Mac/Linux) is the first part, so the drives become the top level of the project tree."""
+    d, rest = pm.splitdrive(path)
+    return (d or pm.sep,) + tuple(_split(rest))
+
+
+def disk_dir(root, pdir, pm=os.path):
+    """The folder on disk of `pdir`. root "" = folders on several drives, where pdir starts with the drive (see drive_parts)."""
+    if root:
+        return pm.join(root, *pdir)
+    top = pdir[0] if pdir[0].endswith(("\\", "/")) else pdir[0] + pm.sep
+    return pm.join(top, *pdir[1:])
+
+
 def list_files(ctx, root, folders=None):
     """All files below root (or below each of `folders`, which sit under root): (abs path, dir parts, name, size, mtime, cloud).
-    Folder links are not followed."""
-    stack = [(f, tuple(_split(os.path.relpath(f, root)))) for f in folders] if folders else [(root, ())]
+    root "" = the folders are on different drives: their parts start with the drive. Folder links are not followed."""
+    if folders:
+        stack = [(f, tuple(_split(os.path.relpath(f, root))) if root else drive_parts(f)) for f in folders]
+    else:
+        stack = [(root, ())]
     entries = []
     while stack:
         base, parts = stack.pop()
@@ -1147,7 +1165,7 @@ def _close_zip(zf):
 def load_body(ctx, f):
     """Re-open a Solid Edge part (on disk or inside zip files) and return its body bytes; None if it cannot be re-opened."""
     try:
-        base = os.path.join(ctx.root, *f.pdir)
+        base = disk_dir(ctx.root, f.pdir)
         if not f.arch:
             with open(lp(os.path.join(base, f.name)), "rb") as fh:
                 return se_body_bytes(fh.read())
@@ -1606,8 +1624,11 @@ def scan(root, out_dir, log=print, label=None, workers=None, progress=None, down
     root = os.path.abspath(root)
     if folders:
         folders = [os.path.abspath(f) for f in folders]
-        root = os.path.commonpath(folders) if len(folders) > 1 else os.path.dirname(folders[0])
-    root_label = label or os.path.basename(root.rstrip("/\\")) or root
+        try:
+            root = os.path.commonpath(folders) if len(folders) > 1 else os.path.dirname(folders[0])
+        except ValueError:                  # Windows: folders on different drives have no common parent
+            root = ""
+    root_label = label or (os.path.basename(root.rstrip("/\\")) or root if root else "selected-folders")
     if host is None:
         import file_profiler as host_mod
         host = host_mod
